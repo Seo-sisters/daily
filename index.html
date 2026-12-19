@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>나가튼 일기장</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#f4f5f6;color:#25282b;font-family:Pretendard,-apple-system,sans-serif;font-size:15px;line-height:1.55}
+header{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #d8dbde;display:flex;align-items:center;gap:8px;padding:10px 14px}
+header h1{font-size:16px;margin:0;font-weight:700;flex:1}
+main{max-width:640px;margin:0 auto;padding:12px 12px 90px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #d8dbde;display:flex;z-index:5}
+nav button{flex:1;border:0;background:none;padding:12px 0 14px;font:inherit;font-size:14px;color:#7a8087;border-top:2px solid transparent}
+nav button.on{color:#25282b;font-weight:700;border-top-color:#25282b}
+.panel{background:#fff;border:1px solid #d8dbde;padding:12px;margin-bottom:12px}
+.panel h2{font-size:14px;margin:0 0 8px;font-weight:700;color:#4a5056}
+textarea,input{width:100%;font:inherit;font-size:16px;border:1px solid #c9cdd1;border-radius:0;padding:8px;background:#fff;color:inherit}
+textarea{min-height:90px;resize:vertical}
+textarea:focus,input:focus{outline:none;border-color:#25282b}
+.btn{display:inline-block;border:1px solid #25282b;background:#25282b;color:#fff;font:inherit;font-size:14px;padding:8px 14px;border-radius:0;cursor:pointer}
+.btn.sub{background:#fff;color:#25282b}
+.btn.sage{background:#5f7058;border-color:#5f7058}
+.btn:disabled{opacity:.45}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:none}
+.grow{flex:1!important}
+.mt{margin-top:8px}
+.rec{display:flex;gap:10px;padding:9px 0;border-top:1px solid #eceef0}
+.rec:first-child{border-top:0}
+.rec .t{font-variant-numeric:tabular-nums;color:#7a8087;font-size:13px;min-width:42px;padding-top:1px}
+.rec .c{flex:1;white-space:pre-wrap;word-break:break-word}
+.tag{display:inline-block;font-size:11px;border:1px solid #c9cdd1;padding:0 5px;margin-right:4px;color:#5f666d}
+.tag.hub{border-color:#5f7058;color:#5f7058}
+.x{border:0;background:none;color:#a3a8ad;font-size:13px;cursor:pointer;padding:0 2px}
+.day{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid #eceef0;cursor:pointer}
+.day:first-child{border-top:0}
+.day .d{font-weight:700;font-variant-numeric:tabular-nums;min-width:92px}
+.day .s{flex:1;color:#5f666d;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.day input{width:auto}
+.muted{color:#7a8087;font-size:13px}
+.diary{white-space:pre-wrap;word-break:break-word}
+#status{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);background:#25282b;color:#fff;font-size:13px;padding:7px 12px;display:none;z-index:9;max-width:90%}
+mark{background:#dfe6dc;color:inherit}
+.center{text-align:center;padding:40px 10px}
+label.f{display:block;font-size:13px;color:#4a5056;margin:10px 0 4px}
+</style>
+</head>
+<body>
+<header>
+  <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 27V9l5 5h10l5-5v18z" fill="#fff" stroke="#25282b" stroke-width="2" stroke-linejoin="round"/><circle cx="12.5" cy="19" r="1.6" fill="#25282b"/><circle cx="19.5" cy="19" r="1.6" fill="#25282b"/><path d="M15 22.5h2l-1 1.2z" fill="#25282b"/></svg>
+  <h1>나가튼 일기장</h1>
+  <button class="btn sub" id="syncBtn" style="padding:5px 10px;font-size:13px">새로고침</button>
+</header>
+<main id="app"></main>
+<nav id="nav">
+  <button data-v="write">기록</button>
+  <button data-v="days">날짜</button>
+  <button data-v="search">찾기</button>
+  <button data-v="settings">설정</button>
+</nav>
+<div id="status"></div>
+
+<script>
+/* ===== 설정 ===== */
+const CONFIG = {
+  CLIENT_ID: '',   // 라잇웨잇·Hub와 같은 OAuth 클라이언트 ID (비워두면 앱 '설정'에서 입력)
+  WORKER_URL: ''   // Cloudflare Worker 'nagatn-hub-api' 주소 (비워두면 '설정'에서 입력)
+};
+const IDS = {
+  HUB: '15I5R-ZVgUCBkILKZ8kJmGXBVeVH0nb1PWql2yaqsCnE',
+  LW:  '1mPf_92YAC_EsnPw0f3ljk_1U-8qC7gV5O5azViiJLP8',
+  WL:  '1z-NNOUfjjjWm_sBoijen6E8aVrPvcvOSXJBiPicJCjw',
+  PE:  '1begKFW_kmTywSSUmSvNyccP4Y0nTv6R_o1_A7fMWYRI',
+  GB:  '1-yUUhdvxr4DeVduG7zeTAVXyQjQtGrrc3UH7JZveRLA'
+};
+const DIARY_TITLE = 'Nagatn 일기장 DB';
+const REC_H = ['id','기록시각','내용','출처','원본id','분류','가져온시각','삭제'];
+const DIA_H = ['날짜','제목','본문','태그','정리시각','기록수'];
+const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file';
+const BASE = 'https://sheets.googleapis.com/v4/spreadsheets/';
+/* 정리할 때 참고로 읽는 시트 (모두 읽기 전용) */
+const CONTEXT = [
+  {name:'워크로그 일정', id:IDS.WL, tab:'events', del:true},
+  {name:'워크로그 할일', id:IDS.WL, tab:'tasks', del:true},
+  {name:'운동 세션', id:IDS.LW, tab:'세션'},
+  {name:'식단', id:IDS.LW, tab:'식단'},
+  {name:'수면', id:IDS.LW, tab:'수면'},
+  {name:'컨디션', id:IDS.LW, tab:'컨디션 기록'},
+  {name:'Hub 할일', id:IDS.HUB, tab:'할일'},
+  {name:'앱 업데이트 요청', id:IDS.HUB, tab:'업데이트대기'},
+  {name:'만남', id:IDS.PE, tab:'만남기록'},
+  {name:'지출·수입', id:IDS.GB, tab:'내역'}
+];
+
+/* ===== 공통 ===== */
+const $ = s => document.querySelector(s);
+const ls = {get:k=>{try{return localStorage.getItem(k)}catch(e){return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}, del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
+const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cfg = () => ({clientId: ls.get('nd_client')||CONFIG.CLIENT_ID, worker: ls.get('nd_worker')||CONFIG.WORKER_URL});
+const kst = d => new Date(d.getTime()+9*3600e3).toISOString();
+const kstNow = () => kst(new Date()).slice(0,19)+'+09:00';
+const today = () => kst(new Date()).slice(0,10);
+const uid = () => 'd'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function kstDate(v){
+  v = String(v??'').trim(); if(!v) return null;
+  if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && /(Z|[+-]\d{2}:?\d{2})$/.test(v)){const d=new Date(v); if(!isNaN(d)) return kst(d).slice(0,10);}
+  const m = v.match(/(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/);
+  return m ? m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0') : null;
+}
+function hhmm(v){const d=new Date(v); return isNaN(d)?String(v).slice(11,16):kst(d).slice(11,16);}
+function ts(v){const d=new Date(v); return isNaN(d)?0:d.getTime();}
+let stT; function status(msg,ms=2500){const s=$('#status'); s.textContent=msg; s.style.display='block'; clearTimeout(stT); if(ms) stT=setTimeout(()=>s.style.display='none',ms);}
+
+/* ===== 로그인 (리디렉션 방식) ===== */
+const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/,'');
+function token(){const t=ls.get('nd_token'), e=+ls.get('nd_exp')||0; return t && Date.now()<e ? t : null;}
+function login(){
+  const st=Math.random().toString(36).slice(2); ls.set('nd_state',st);
+  const p=new URLSearchParams({client_id:cfg().clientId, redirect_uri:redirectUri(), response_type:'token', scope:SCOPES, include_granted_scopes:'true', state:st});
+  location.href='https://accounts.google.com/o/oauth2/v2/auth?'+p;
+}
+function logout(){ls.del('nd_token'); ls.del('nd_exp'); render();}
+function takeToken(){
+  if(!location.hash.includes('access_token')) return;
+  const h=new URLSearchParams(location.hash.slice(1));
+  if(h.get('state')===ls.get('nd_state')){ls.set('nd_token',h.get('access_token')); ls.set('nd_exp',String(Date.now()+((+h.get('expires_in')||3600)-60)*1000));}
+  history.replaceState(null,'',location.pathname+location.search);
+}
+
+/* ===== 시트 API ===== */
+async function api(url,opt={}){
+  const r=await fetch(url,{...opt,headers:{Authorization:'Bearer '+token(),'Content-Type':'application/json'}});
+  if(r.status===401){logout(); throw new Error('로그인이 만료됐어요. 다시 로그인해 주세요.');}
+  if(!r.ok){throw new Error(r.status+' '+(await r.text()).slice(0,160));}
+  return r.json();
+}
+const qt = t => "'"+t.replace(/'/g,"''")+"'";
+const getValues = async (id,tab) => (await api(BASE+id+'/values/'+encodeURIComponent(qt(tab))+'?valueRenderOption=FORMATTED_VALUE')).values||[];
+const appendRows = (id,tab,rows) => api(BASE+id+'/values/'+encodeURIComponent(qt(tab)+'!A1')+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',{method:'POST',body:JSON.stringify({values:rows})});
+const updateRange = (id,range,rows) => api(BASE+id+'/values/'+encodeURIComponent(range)+'?valueInputOption=RAW',{method:'PUT',body:JSON.stringify({values:rows})});
+function toObjs(v){if(v.length<1) return []; const h=v[0].map(x=>String(x).trim()); return v.slice(1).map((r,i)=>{const o={_row:i+2}; h.forEach((k,j)=>o[k]=r[j]??''); return o;});}
+
+/* ===== 일기장 전용 시트 ===== */
+async function ensureSheet(){
+  let id=ls.get('nd_sheet');
+  if(id){try{await api(BASE+id+'?fields=spreadsheetId'); return id;}catch(e){if(!token()) throw e; id=null;}}
+  try{
+    const q=encodeURIComponent(`name='${DIARY_TITLE}' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`);
+    const r=await api('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id)&orderBy=createdTime');
+    if(r.files&&r.files.length) id=r.files[0].id;
+  }catch(e){}
+  if(!id){
+    const r=await api(BASE.slice(0,-1),{method:'POST',body:JSON.stringify({properties:{title:DIARY_TITLE,locale:'ko_KR',timeZone:'Asia/Seoul'},sheets:[{properties:{title:'기록'}},{properties:{title:'일기'}}]})});
+    id=r.spreadsheetId;
+    await updateRange(id,qt('기록')+'!A1:H1',[REC_H]);
+    await updateRange(id,qt('일기')+'!A1:F1',[DIA_H]);
+    status('일기장 시트를 새로 만들었어요');
+  }
+  ls.set('nd_sheet',id); return id;
+}
+
+/* ===== 데이터 ===== */
+const S = {sheet:null, records:[], diaries:[], view:'write', sel:null, q:'', ready:false, busy:false};
+async function loadDiary(){
+  S.records=toObjs(await getValues(S.sheet,'기록')).filter(r=>r.id && r.삭제!=='Y');
+  S.diaries=toObjs(await getValues(S.sheet,'일기')).filter(d=>d.날짜);
+}
+async function syncHub(){
+  const memos=toObjs(await getValues(IDS.HUB,'메모'));
+  const have=new Set(S.records.map(r=>r.원본id).filter(Boolean));
+  // 삭제 처리한 기록도 다시 가져오지 않도록 전체 원본id 확인
+  const all=toObjs(await getValues(S.sheet,'기록')); all.forEach(r=>r.원본id&&have.add(r.원본id));
+  const now=kstNow(), rows=[];
+  for(const m of memos){
+    if(!m.id || !String(m.내용).trim() || have.has(m.id)) continue;
+    rows.push([uid(), m.작성시각||now, m.내용, 'Hub', m.id, [m.분류,m.전송처].filter(Boolean).join(' · '), now, '']);
+  }
+  if(rows.length) await appendRows(S.sheet,'기록',rows);
+  return rows.length;
+}
+async function refresh(withHub=true){
+  if(S.busy) return; S.busy=true; status('불러오는 중…',0);
+  try{
+    S.sheet=await ensureSheet();
+    await loadDiary();
+    let n=0;
+    if(withHub){try{n=await syncHub(); if(n) await loadDiary();}catch(e){status('Hub 메모를 못 읽었어요: '+e.message,4000);}}
+    S.ready=true; render();
+    status(n?`Hub 메모 ${n}건을 가져왔어요`:'최신 상태예요');
+  }catch(e){status(e.message,5000); render();}
+  S.busy=false;
+}
+async function addRecord(text,iso){
+  await appendRows(S.sheet,'기록',[[uid(), iso, text, '직접', '', '', kstNow(), '']]);
+  await loadDiary(); render(); status('저장했어요');
+}
+async function delRecord(row){
+  if(!confirm('이 기록을 지울까요?')) return;
+  await updateRange(S.sheet,qt('기록')+'!H'+row,[['Y']]);
+  await loadDiary(); render();
+}
+async function saveDiary(date,o,count){
+  const row=[date,o.제목||'',o.본문||'',Array.isArray(o.태그)?o.태그.join(', '):(o.태그||''),kstNow(),String(count??'')];
+  const ex=S.diaries.find(d=>d.날짜===date);
+  if(ex) await updateRange(S.sheet,qt('일기')+`!A${ex._row}:F${ex._row}`,[row]);
+  else await appendRows(S.sheet,'일기',[row]);
+  await loadDiary();
+}
+const recsOf = date => S.records.filter(r=>kstDate(r.기록시각)===date).sort((a,b)=>ts(a.기록시각)-ts(b.기록시각));
+function days(){
+  const map={};
+  S.records.forEach(r=>{const d=kstDate(r.기록시각); if(d) (map[d]=map[d]||[]).push(r);});
+  S.diaries.forEach(d=>{map[d.날짜]=map[d.날짜]||[];});
+  return Object.keys(map).sort().reverse().map(d=>{
+    const dia=S.diaries.find(x=>x.날짜===d), recs=map[d];
+    const dirty=recs.length && (!dia || recs.some(r=>(r.가져온시각||'')>(dia.정리시각||'')));
+    return {date:d, dia, recs, dirty};
+  });
+}
+
+/* ===== 참고 자료 모으기 (읽기 전용) ===== */
+const DATE_RE=/날짜|일자|일시|시각|date|time|start|end|created|기상|취침/i, SKIP_DATE_RE=/updated|deleted|modified|수정|삭제/i;
+const HIDE_RE=/연락|전화|휴대|phone|tel|mobile|이메일|메일|email|주소|address|사진|photo/i;
+let cache=new Map();
+const readC=(id,tab)=>{const k=id+'|'+tab; if(!cache.has(k)) cache.set(k,getValues(id,tab).catch(()=>null)); return cache.get(k);};
+function rowText(h,row){
+  return h.map((k,i)=>{
+    if(!k||HIDE_RE.test(k)||/^id$|Id$|ID$/.test(k)) return null;
+    let v=String(row[i]??'').trim(); if(!v||v.startsWith('enc:v1:')) return null;
+    if(v.length>200) v=v.slice(0,200)+'…'; return k+'='+v;
+  }).filter(Boolean).join(', ');
+}
+function rowsForDate(v,date,del){
+  if(!v||v.length<2) return [];
+  const h=v[0].map(x=>String(x??'').trim());
+  const dc=h.map((x,i)=>DATE_RE.test(x)&&!SKIP_DATE_RE.test(x)?i:-1).filter(i=>i>=0);
+  const delc=h.findIndex(x=>/^deletedAt$/i.test(x));
+  const out=[];
+  for(const r of v.slice(1)){
+    if(del&&delc>=0&&String(r[delc]??'').trim()) continue;
+    if(!dc.some(i=>kstDate(r[i])===date)) continue;
+    const t=rowText(h,r); if(t) out.push('- '+t);
+  }
+  return out.slice(0,40);
+}
+async function contextFor(date,memoText){
+  const parts=[];
+  for(const c of CONTEXT){const L=rowsForDate(await readC(c.id,c.tab),date,c.del); if(L.length) parts.push(`[${c.name}]\n`+L.join('\n'));}
+  const pv=await readC(IDS.PE,'인물');
+  if(pv&&pv.length>1){
+    const h=pv[0].map(x=>String(x??'').trim()), nc=h.findIndex(x=>/^(이름|name|성명)$/i.test(x)), ac=h.findIndex(x=>/별명|닉네임|영문|호칭/.test(x));
+    const L=[];
+    if(nc>=0) for(const r of pv.slice(1)){
+      const names=[r[nc],ac>=0?r[ac]:''].join(',').split(/[,\/]/).map(s=>s.trim()).filter(s=>s.length>=2);
+      if(names.some(n=>memoText.includes(n))) L.push('- '+rowText(h,r).slice(0,200));
+      if(L.length>=10) break;
+    }
+    if(L.length) parts.push('[메모에 나온 사람]\n'+L.join('\n'));
+  }
+  return parts.join('\n\n');
+}
+
+/* ===== Claude 정리 (Worker 경유) ===== */
+const SYS=`너는 사용자의 하루 기록을 일기로 정리하는 비서다.
+- 중심은 사용자가 그때그때 남긴 [메모]다. [참고 자료](일정·운동·식단·수면·지출·만남 등)는 메모의 흐름을 보완할 때만 짧게 쓴다.
+- 기록에 있는 사실만 쓴다. 추측·평가·조언·교훈은 넣지 않는다.
+- 시간 순서대로, 1인칭의 담백한 일기체(~했다)로 쓴다. 누가 한 말은 누가 했는지 살려 쓴다.
+- 출력은 JSON 하나만: {"제목":"짧은 제목","본문":"문단은 빈 줄로 구분","태그":["회사","가족" 등 최대 6개]}`;
+async function ai(user){
+  const w=cfg().worker; if(!w) throw new Error('설정에서 Worker 주소를 넣어 주세요');
+  const r=await fetch(w,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token()},body:JSON.stringify({system:SYS,messages:[{role:'user',content:user}],max_tokens:2000})});
+  if(!r.ok) throw new Error('AI '+r.status+' '+(await r.text()).slice(0,160));
+  const d=await r.json();
+  if(Array.isArray(d.content)) return d.content.filter(c=>c.type==='text').map(c=>c.text).join('');
+  return d.text||JSON.stringify(d);
+}
+function parseJSON(t){try{return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));}catch(e){return {제목:'',본문:t.trim(),태그:[]};}}
+async function organize(dates){
+  if(!token()) return login();
+  cache=new Map(); let ok=0;
+  for(const [i,date] of dates.entries()){
+    const recs=recsOf(date); if(!recs.length) continue;
+    status(`정리 중… ${date} (${i+1}/${dates.length})`,0);
+    try{
+      const memo=recs.map(r=>`${hhmm(r.기록시각)} ${r.내용}${r.분류?` (${r.분류})`:''}`).join('\n');
+      const ctx=await contextFor(date,memo);
+      const out=parseJSON(await ai(`날짜: ${date}\n\n[메모]\n${memo}\n\n[참고 자료]\n${ctx||'(없음)'}`));
+      await saveDiary(date,out,recs.length); ok++;
+    }catch(e){status(date+' 정리 실패: '+e.message,5000); render(); return;}
+  }
+  render(); status(`${ok}일 정리했어요`);
+}
+
+/* ===== 화면 ===== */
+function recList(recs,del=true){
+  if(!recs.length) return '<div class="muted">아직 기록이 없어요</div>';
+  return recs.map(r=>`<div class="rec"><div class="t">${esc(hhmm(r.기록시각))}</div><div class="c">${esc(r.내용)}<div class="mt">${r.출처==='Hub'?'<span class="tag hub">Hub</span>':''}${r.분류?`<span class="tag">${esc(r.분류)}</span>`:''}</div></div>${del?`<button class="x" data-del="${r._row}">삭제</button>`:''}</div>`).join('');
+}
+function vWrite(){
+  const t=today();
+  return `<div class="panel"><h2>지금 기록</h2>
+  <textarea id="memo" placeholder="있었던 일, 들은 말, 간 곳… 막 적어 두세요"></textarea>
+  <div class="row mt"><input type="datetime-local" id="when" class="grow" value="${kstNow().slice(0,16)}"><button class="btn" id="saveMemo">저장</button></div></div>
+  <div class="panel"><h2>오늘 (${t})</h2>${recList(recsOf(t))}</div>`;
+}
+function vDays(){
+  if(S.sel) return vDay(S.sel);
+  const D=days(), dirty=D.filter(d=>d.dirty), done=D.filter(d=>!d.dirty&&d.dia);
+  return `<div class="panel"><h2>정리 안 된 날 (${dirty.length})</h2>
+  ${dirty.length?dirty.map(d=>`<div class="day" data-day="${d.date}"><input type="checkbox" data-chk="${d.date}"><span class="d">${d.date}</span><span class="s">${d.dia?'새 기록 있음 · ':''}메모 ${d.recs.length}건</span></div>`).join('')+`<div class="mt"><button class="btn sage" id="orgSel">선택한 날 정리</button></div>`:'<div class="muted">모두 정리됐어요</div>'}</div>
+  <div class="panel"><h2>정리된 날</h2>${done.length?done.map(d=>`<div class="day" data-day="${d.date}"><span class="d">${d.date}</span><span class="s">${esc(d.dia.제목)}</span></div>`).join(''):'<div class="muted">아직 없어요</div>'}</div>`;
+}
+function vDay(date){
+  const dia=S.diaries.find(d=>d.날짜===date), recs=recsOf(date);
+  return `<div class="row" style="margin-bottom:10px"><button class="btn sub" id="back">← 목록</button><b class="grow" style="text-align:right">${date}</b></div>
+  <div class="panel"><h2>일기</h2>
+  ${dia?`<input id="dTitle" value="${esc(dia.제목)}" placeholder="제목"><textarea id="dBody" class="mt" style="min-height:220px">${esc(dia.본문)}</textarea><input id="dTags" class="mt" value="${esc(dia.태그)}" placeholder="태그 (쉼표로 구분)">
+  <div class="row mt"><button class="btn" id="saveDia">수정 저장</button><span class="grow"></span><button class="btn sage" data-org="${date}">다시 정리</button></div><div class="muted mt">정리: ${esc(dia.정리시각.replace('T',' ').slice(0,16))}</div>`
+  :`<div class="muted">아직 정리하지 않았어요</div><div class="mt"><button class="btn sage" data-org="${date}" ${recs.length?'':'disabled'}>이 날 정리하기</button></div>`}</div>
+  <div class="panel"><h2>메모 원문 (${recs.length})</h2>${recList(recs)}</div>`;
+}
+function hl(s,q){const e=esc(s); if(!q) return e; return e.split(esc(q)).join(`<mark>${esc(q)}</mark>`);}
+function snip(s,q){s=String(s); const i=s.toLowerCase().indexOf(q.toLowerCase()); const a=Math.max(0,i-40); return (a?'…':'')+s.slice(a,i+q.length+60)+(i+q.length+60<s.length?'…':'');}
+function vSearch(){
+  const q=S.q.trim(); let res='';
+  if(q){
+    const lq=q.toLowerCase();
+    const ds=S.diaries.filter(d=>[d.제목,d.본문,d.태그].join(' ').toLowerCase().includes(lq)).sort((a,b)=>b.날짜.localeCompare(a.날짜));
+    const rs=S.records.filter(r=>String(r.내용).toLowerCase().includes(lq)).sort((a,b)=>ts(b.기록시각)-ts(a.기록시각));
+    res=`<div class="panel"><h2>일기 (${ds.length})</h2>${ds.map(d=>`<div class="day" data-day="${d.날짜}"><span class="d">${d.날짜}</span><span class="s" style="white-space:normal">${hl(snip([d.제목,d.본문,d.태그].join(' · '),q),q)}</span></div>`).join('')||'<div class="muted">없어요</div>'}</div>
+    <div class="panel"><h2>메모 (${rs.length})</h2>${rs.slice(0,200).map(r=>`<div class="day" data-day="${kstDate(r.기록시각)}"><span class="d">${kstDate(r.기록시각)} ${hhmm(r.기록시각)}</span><span class="s" style="white-space:normal">${hl(snip(r.내용,q),q)}</span></div>`).join('')||'<div class="muted">없어요</div>'}</div>`;
+  }
+  return `<div class="panel"><input id="q" placeholder="사람, 장소, 단어로 찾기" value="${esc(S.q)}"></div>${res}`;
+}
+function vSettings(){
+  const c=cfg();
+  return `<div class="panel"><h2>연결 설정</h2>
+  <label class="f">Google OAuth 클라이언트 ID</label><input id="sClient" value="${esc(c.clientId)}">
+  <label class="f">Worker 주소 (nagatn-hub-api)</label><input id="sWorker" value="${esc(c.worker)}" placeholder="https://….workers.dev">
+  <div class="mt"><button class="btn" id="saveCfg">저장</button></div>
+  <div class="muted mt">로그인 리디렉션 주소: ${esc(redirectUri())}</div></div>
+  <div class="panel"><h2>일기장 시트</h2>
+  <div class="muted">ID: ${esc(ls.get('nd_sheet')||'(아직 없음)')}</div>
+  <label class="f">다른 기기에서 만든 일기장 ID로 연결</label><div class="row"><input id="sSheet" class="grow"><button class="btn sub" id="setSheet">연결</button></div></div>
+  <div class="panel"><button class="btn sub" id="logout">로그아웃</button></div>`;
+}
+function render(){
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.view));
+  const app=$('#app');
+  if(!cfg().clientId && S.view!=='settings'){S.view='settings'; return render();}
+  if(S.view==='settings'){app.innerHTML=vSettings(); return;}
+  if(!token()){app.innerHTML=`<div class="center"><p>구글 계정으로 로그인해야<br>기록을 저장할 수 있어요.</p><button class="btn" id="loginBtn">구글 로그인</button></div>`; return;}
+  if(!S.ready){app.innerHTML='<div class="center muted">불러오는 중…</div>'; return;}
+  app.innerHTML = S.view==='write'?vWrite() : S.view==='days'?vDays() : vSearch();
+  if(S.view==='search'){const q=$('#q'); q.focus(); q.setSelectionRange(q.value.length,q.value.length);}
+}
+
+/* ===== 이벤트 ===== */
+$('#nav').onclick=e=>{const v=e.target.dataset.v; if(v){S.view=v; S.sel=null; render();}};
+$('#syncBtn').onclick=()=>token()?refresh(true):login();
+document.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value; render();}});
+document.addEventListener('click',async e=>{
+  const t=e.target, id=t.id;
+  try{
+    if(id==='loginBtn') return login();
+    if(id==='logout') return logout();
+    if(id==='saveCfg'){ls.set('nd_client',$('#sClient').value.trim()); ls.set('nd_worker',$('#sWorker').value.trim()); status('저장했어요'); return render();}
+    if(id==='setSheet'){const v=$('#sSheet').value.trim(); if(v){ls.set('nd_sheet',v); S.ready=false; S.view='write'; render(); refresh(true);} return;}
+    if(id==='saveMemo'){
+      const text=$('#memo').value.trim(), w=$('#when').value; if(!text) return;
+      t.disabled=true; await addRecord(text, w? w+':00+09:00' : kstNow()); return;
+    }
+    if(t.dataset.del) return delRecord(+t.dataset.del);
+    if(t.dataset.chk) return; // 체크박스
+    if(id==='orgSel'){const ds=[...document.querySelectorAll('[data-chk]:checked')].map(x=>x.dataset.chk); if(!ds.length) return status('정리할 날을 골라 주세요'); return organize(ds.sort());}
+    if(t.dataset.org){t.disabled=true; return organize([t.dataset.org]);}
+    if(id==='back'){S.sel=null; return render();}
+    if(id==='saveDia'){t.disabled=true; await saveDiary(S.sel,{제목:$('#dTitle').value,본문:$('#dBody').value,태그:$('#dTags').value},recsOf(S.sel).length); render(); return status('저장했어요');}
+    const day=t.closest('[data-day]'); if(day){S.sel=day.dataset.day; S.view='days'; render(); scrollTo(0,0);}
+  }catch(err){status(err.message,5000); render();}
+});
+
+/* ===== 시작 ===== */
+takeToken();
+render();
+if(token() && cfg().clientId) refresh(true);
+</script>
+</body>
+</html>
