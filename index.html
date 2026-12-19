@@ -277,20 +277,60 @@ async function ai(user){
   return d.text||JSON.stringify(d);
 }
 function parseJSON(t){try{return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));}catch(e){return {제목:'',본문:t.trim(),태그:[]};}}
+async function buildDay(date){
+  const recs=recsOf(date); if(!recs.length) return null;
+  const memo=recs.map(r=>`${hhmm(r.기록시각)} ${r.내용}${r.분류?` (${r.분류})`:''}`).join('\n');
+  const ctx=await contextFor(date,memo);
+  return {date, count:recs.length, text:`[메모]\n${memo}\n\n[참고 자료]\n${ctx||'(없음)'}`};
+}
+/* 방식 1: API(선불 크레딧)로 앱 안에서 정리 */
 async function organize(dates){
   if(!token()) return login();
   cache=new Map(); let ok=0;
   for(const [i,date] of dates.entries()){
-    const recs=recsOf(date); if(!recs.length) continue;
     status(`정리 중… ${date} (${i+1}/${dates.length})`,0);
     try{
-      const memo=recs.map(r=>`${hhmm(r.기록시각)} ${r.내용}${r.분류?` (${r.분류})`:''}`).join('\n');
-      const ctx=await contextFor(date,memo);
-      const out=parseJSON(await ai(`날짜: ${date}\n\n[메모]\n${memo}\n\n[참고 자료]\n${ctx||'(없음)'}`));
-      await saveDiary(date,out,recs.length); ok++;
+      const d=await buildDay(date); if(!d) continue;
+      const out=parseJSON(await ai(`날짜: ${date}\n\n${d.text}`));
+      await saveDiary(date,out,d.count); ok++;
     }catch(e){status(date+' 정리 실패: '+e.message,5000); render(); return;}
   }
   render(); status(`${ok}일 정리했어요`);
+}
+/* 방식 2: Claude 앱에서 정리(구독 사용량) — 요청문을 만들어 복사 */
+async function claudeRequest(dates){
+  if(!token()) return login();
+  cache=new Map(); status('요청문 만드는 중…',0);
+  const blocks=[];
+  for(const date of dates){const d=await buildDay(date); if(d) blocks.push(`=== ${date} (메모 ${d.count}건) ===\n${d.text}`);}
+  if(!blocks.length) return status('정리할 메모가 없어요');
+  S.req=`[나가튼 일기장 정리 요청]
+아래 날짜별 메모로 일기를 써서, 구글 시트 '${DIARY_TITLE}'(ID: ${S.sheet})의 '일기' 탭에 저장해 줘.
+
+저장 규칙
+- 열 순서: 날짜 | 제목 | 본문 | 태그 | 정리시각 | 기록수
+- 같은 날짜 행이 있으면 그 행을 덮어쓰고, 없으면 맨 아래에 추가
+- 날짜는 YYYY-MM-DD, 정리시각은 저장한 시각을 YYYY-MM-DDTHH:MM:SS+09:00 형식으로, 태그는 쉼표로 구분, 기록수는 그날 메모 건수
+- '일기' 탭 말고 다른 탭이나 다른 시트는 절대 수정하지 말 것
+- 시트에 쓸 수 없으면 [{"날짜":"YYYY-MM-DD","제목":"","본문":"","태그":[]}] 형식의 JSON만 답해 줘
+
+쓰기 규칙
+${SYS.split('\n').slice(1,-1).join('\n')}
+
+${blocks.join('\n\n')}`;
+  S.view='claude'; render(); status('요청문을 만들었어요');
+}
+async function pasteResult(txt){
+  let arr; try{const t=txt.trim(); arr=JSON.parse(t.slice(t.search(/[\[{]/), Math.max(t.lastIndexOf(']'),t.lastIndexOf('}'))+1));}catch(e){return status('JSON 형식을 읽지 못했어요',4000);}
+  if(!Array.isArray(arr)) arr=[arr];
+  let n=0; for(const o of arr){if(!o||!o.날짜) continue; await saveDiary(o.날짜,o,recsOf(o.날짜).length); n++;}
+  S.view='days'; S.sel=null; render(); status(`${n}일 저장했어요`);
+}
+const method = () => ls.get('nd_method')||'api';
+function orgButtons(attr, enabled=true){
+  const api=`<button class="btn ${method()==='api'?'sage':'sub'}" ${attr}="api" ${enabled?'':'disabled'}>API로 정리</button>`;
+  const cl=`<button class="btn ${method()==='claude'?'sage':'sub'}" ${attr}="claude" ${enabled?'':'disabled'}>Claude에서 정리</button>`;
+  return method()==='api'?api+' '+cl:cl+' '+api;
 }
 
 /* ===== 화면 ===== */
@@ -309,7 +349,7 @@ function vDays(){
   if(S.sel) return vDay(S.sel);
   const D=days(), dirty=D.filter(d=>d.dirty), done=D.filter(d=>!d.dirty&&d.dia);
   return `<div class="panel"><h2>정리 안 된 날 (${dirty.length})</h2>
-  ${dirty.length?dirty.map(d=>`<div class="day" data-day="${d.date}"><input type="checkbox" data-chk="${d.date}"><span class="d">${d.date}</span><span class="s">${d.dia?'새 기록 있음 · ':''}메모 ${d.recs.length}건</span></div>`).join('')+`<div class="mt"><button class="btn sage" id="orgSel">선택한 날 정리</button></div>`:'<div class="muted">모두 정리됐어요</div>'}</div>
+  ${dirty.length?dirty.map(d=>`<div class="day" data-day="${d.date}"><input type="checkbox" data-chk="${d.date}"><span class="d">${d.date}</span><span class="s">${d.dia?'새 기록 있음 · ':''}메모 ${d.recs.length}건</span></div>`).join('')+`<div class="muted mt">선택한 날을</div><div class="row mt">${orgButtons('data-orgsel')}</div>`:'<div class="muted">모두 정리됐어요</div>'}</div>
   <div class="panel"><h2>정리된 날</h2>${done.length?done.map(d=>`<div class="day" data-day="${d.date}"><span class="d">${d.date}</span><span class="s">${esc(d.dia.제목)}</span></div>`).join(''):'<div class="muted">아직 없어요</div>'}</div>`;
 }
 function vDay(date){
@@ -317,8 +357,9 @@ function vDay(date){
   return `<div class="row" style="margin-bottom:10px"><button class="btn sub" id="back">← 목록</button><b class="grow" style="text-align:right">${date}</b></div>
   <div class="panel"><h2>일기</h2>
   ${dia?`<input id="dTitle" value="${esc(dia.제목)}" placeholder="제목"><textarea id="dBody" class="mt" style="min-height:220px">${esc(dia.본문)}</textarea><input id="dTags" class="mt" value="${esc(dia.태그)}" placeholder="태그 (쉼표로 구분)">
-  <div class="row mt"><button class="btn" id="saveDia">수정 저장</button><span class="grow"></span><button class="btn sage" data-org="${date}">다시 정리</button></div><div class="muted mt">정리: ${esc(dia.정리시각.replace('T',' ').slice(0,16))}</div>`
-  :`<div class="muted">아직 정리하지 않았어요</div><div class="mt"><button class="btn sage" data-org="${date}" ${recs.length?'':'disabled'}>이 날 정리하기</button></div>`}</div>
+  <div class="row mt"><button class="btn" id="saveDia">수정 저장</button></div><div class="muted mt">정리: ${esc(String(dia.정리시각).replace('T',' ').slice(0,16))} · 다시 정리하면 직접 고친 내용은 덮어써져요</div>
+  <div class="row mt">${orgButtons('data-orgday',recs.length>0)}</div>`
+  :`<div class="muted">아직 정리하지 않았어요</div><div class="row mt">${orgButtons('data-orgday',recs.length>0)}</div>`}</div>
   <div class="panel"><h2>메모 원문 (${recs.length})</h2>${recList(recs)}</div>`;
 }
 function hl(s,q){const e=esc(s); if(!q) return e; return e.split(esc(q)).join(`<mark>${esc(q)}</mark>`);}
@@ -334,9 +375,22 @@ function vSearch(){
   }
   return `<div class="panel"><input id="q" placeholder="사람, 장소, 단어로 찾기" value="${esc(S.q)}"></div>${res}`;
 }
+function vClaude(){
+  return `<div class="panel"><h2>Claude에서 정리</h2>
+  <div class="muted">① 요청문 복사 → ② Claude 열기 → ③ 새 대화에 붙여넣기. Claude가 일기장 시트에 바로 저장하면 여기서 새로고침만 누르면 돼요. (구글 시트 연결이 켜져 있어야 해요)</div>
+  <textarea id="reqText" class="mt" readonly style="min-height:200px;font-size:13px">${esc(S.req||'')}</textarea>
+  <div class="row mt"><button class="btn" id="copyReq">① 요청문 복사</button><a class="btn sage" href="https://claude.ai/new" target="_blank" rel="noopener" style="text-decoration:none">② Claude 열기</a></div></div>
+  <div class="panel"><h2>Claude가 시트에 못 쓰고 JSON으로 답했을 때</h2>
+  <textarea id="resText" placeholder="Claude 답변을 그대로 붙여 넣으세요"></textarea>
+  <div class="row mt"><button class="btn" id="pasteRes">결과 저장</button><span class="grow"></span><button class="btn sub" id="doneReq">닫고 새로고침</button></div></div>`;
+}
 function vSettings(){
-  const c=cfg();
-  return `<div class="panel"><h2>연결 설정</h2>
+  const c=cfg(), m=method();
+  return `<div class="panel"><h2>기본 정리 방식</h2>
+  <label class="row" style="gap:6px;margin:4px 0"><input type="radio" name="meth" value="api" style="width:auto" ${m==='api'?'checked':''}> API로 정리 <span class="muted">— 앱 안에서 바로, 선불 크레딧 사용</span></label>
+  <label class="row" style="gap:6px;margin:4px 0"><input type="radio" name="meth" value="claude" style="width:auto" ${m==='claude'?'checked':''}> Claude에서 정리 <span class="muted">— 구독 사용량 안에서</span></label>
+  <div class="muted mt">기본 방식이 앞에 보이고, 다른 방식도 매번 고를 수 있어요.</div></div>
+  <div class="panel"><h2>연결 설정</h2>
   <label class="f">Google OAuth 클라이언트 ID</label><input id="sClient" value="${esc(c.clientId)}">
   <label class="f">Worker 주소 (nagatn-hub-api)</label><input id="sWorker" value="${esc(c.worker)}" placeholder="https://….workers.dev">
   <div class="mt"><button class="btn" id="saveCfg">저장</button></div>
@@ -353,7 +407,7 @@ function render(){
   if(S.view==='settings'){app.innerHTML=vSettings(); return;}
   if(!token()){app.innerHTML=`<div class="center"><p>구글 계정으로 로그인해야<br>기록을 저장할 수 있어요.</p><button class="btn" id="loginBtn">구글 로그인</button></div>`; return;}
   if(!S.ready){app.innerHTML='<div class="center muted">불러오는 중…</div>'; return;}
-  app.innerHTML = S.view==='write'?vWrite() : S.view==='days'?vDays() : vSearch();
+  app.innerHTML = S.view==='write'?vWrite() : S.view==='days'?vDays() : S.view==='claude'?vClaude() : vSearch();
   if(S.view==='search'){const q=$('#q'); q.focus(); q.setSelectionRange(q.value.length,q.value.length);}
 }
 
@@ -374,8 +428,12 @@ document.addEventListener('click',async e=>{
     }
     if(t.dataset.del) return delRecord(+t.dataset.del);
     if(t.dataset.chk) return; // 체크박스
-    if(id==='orgSel'){const ds=[...document.querySelectorAll('[data-chk]:checked')].map(x=>x.dataset.chk); if(!ds.length) return status('정리할 날을 골라 주세요'); return organize(ds.sort());}
-    if(t.dataset.org){t.disabled=true; return organize([t.dataset.org]);}
+    if(t.name==='meth'){ls.set('nd_method',t.value); return status('기본 방식을 바꿨어요');}
+    if(t.dataset.orgsel){const ds=[...document.querySelectorAll('[data-chk]:checked')].map(x=>x.dataset.chk).sort(); if(!ds.length) return status('정리할 날을 골라 주세요'); t.disabled=true; return t.dataset.orgsel==='api'?organize(ds):claudeRequest(ds);}
+    if(t.dataset.orgday){t.disabled=true; return t.dataset.orgday==='api'?organize([S.sel]):claudeRequest([S.sel]);}
+    if(id==='copyReq'){const ta=$('#reqText'); try{await navigator.clipboard.writeText(ta.value);}catch(err){ta.select(); document.execCommand('copy');} return status('복사했어요. Claude 새 대화에 붙여 넣으세요');}
+    if(id==='pasteRes'){const v=$('#resText').value; if(v.trim()){t.disabled=true; await pasteResult(v);} return;}
+    if(id==='doneReq'){S.view='days'; S.sel=null; return refresh(false);}
     if(id==='back'){S.sel=null; return render();}
     if(id==='saveDia'){t.disabled=true; await saveDiary(S.sel,{제목:$('#dTitle').value,본문:$('#dBody').value,태그:$('#dTags').value},recsOf(S.sel).length); render(); return status('저장했어요');}
     const day=t.closest('[data-day]'); if(day){S.sel=day.dataset.day; S.view='days'; render(); scrollTo(0,0);}
