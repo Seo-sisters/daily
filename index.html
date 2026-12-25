@@ -45,6 +45,14 @@ textarea:focus,input:focus{outline:none;border-color:var(--primary)}
 .btn.full{width:100%}
 .btn:disabled{opacity:.4}
 .two{display:flex;gap:10px;margin-top:14px}.two>.btn{flex:1;padding:0 8px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.btns .btn{padding:0 6px;font-size:14px}.btns .btn.main{grid-column:1/3}
+.tog{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:14px;color:var(--text);cursor:pointer;min-height:40px}
+.tog .sw{width:40px;height:22px;border-radius:11px;background:#cfd3cc;position:relative;flex:none;transition:.2s}
+.tog .sw:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s}
+.tog.on .sw{background:var(--primary)}.tog.on .sw:after{left:21px}
+.tog small{color:var(--muted)}
+.pic{width:100%;aspect-ratio:3/2;border:1px solid var(--line);background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;margin:4px 0 14px;overflow:hidden}
+.pic img{width:100%;height:100%;object-fit:cover;display:block}
 .note{color:var(--muted);font-size:13px;margin-top:8px}
 /* 태그·배지 */
 .chip{display:inline-block;font-size:12px;padding:1px 7px;border:1px solid var(--line);background:var(--soft);color:var(--muted);margin:6px 6px 0 0}
@@ -147,7 +155,8 @@ nav button.on{color:var(--primary);font-weight:700;border-top-color:var(--primar
 /* ===== 설정 ===== */
 const CONFIG = {
   CLIENT_ID: '',   // 라잇웨잇·Hub와 같은 OAuth 클라이언트 ID (비워두면 앱 '설정'에서 입력)
-  WORKER_URL: ''   // Cloudflare Worker 'nagatn-hub-api' 주소 (비워두면 '설정'에서 입력)
+  WORKER_URL: '',  // Cloudflare Worker 'nagatn-hub-api' 주소 (비워두면 '설정'에서 입력)
+  GPT_WORKER_URL: '' // Cloudflare Worker 'nagatn-diary-gpt' 주소 (비워두면 '설정'에서 입력)
 };
 const IDS = {
   HUB: '15I5R-ZVgUCBkILKZ8kJmGXBVeVH0nb1PWql2yaqsCnE',
@@ -156,10 +165,10 @@ const IDS = {
   PE:  '1begKFW_kmTywSSUmSvNyccP4Y0nTv6R_o1_A7fMWYRI',
   GB:  '1-yUUhdvxr4DeVduG7zeTAVXyQjQtGrrc3UH7JZveRLA'
 };
-const VERSION = 'v1.1';
+const VERSION = 'v1.2';
 const DIARY_TITLE = 'Nagatn 일기장 DB';
 const REC_H = ['id','기록시각','내용','출처','원본id','분류','가져온시각','삭제'];
-const DIA_H = ['날짜','제목','본문','태그','정리시각','기록수'];
+const DIA_H = ['날짜','제목','본문','태그','정리시각','기록수','그림'];
 const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file';
 const BASE = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const CONTEXT = [
@@ -181,7 +190,7 @@ const icon = (n,cls='') => `<img class="i ${cls}" src="${IC(n)}" alt="">`;
 const $ = s => document.querySelector(s);
 const ls = {get:k=>{try{return localStorage.getItem(k)}catch(e){return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}, del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const cfg = () => ({clientId: ls.get('nd_client')||CONFIG.CLIENT_ID, worker: ls.get('nd_worker')||CONFIG.WORKER_URL});
+const cfg = () => ({clientId: ls.get('nd_client')||CONFIG.CLIENT_ID, worker: ls.get('nd_worker')||CONFIG.WORKER_URL, gpt: ls.get('nd_gpt')||CONFIG.GPT_WORKER_URL});
 const kst = d => new Date(d.getTime()+9*3600e3).toISOString();
 const kstNow = () => kst(new Date()).slice(0,19)+'+09:00';
 const today = () => kst(new Date()).slice(0,10);
@@ -248,7 +257,7 @@ async function ensureSheet(){
     const r=await api(BASE.slice(0,-1),{method:'POST',body:JSON.stringify({properties:{title:DIARY_TITLE,locale:'ko_KR',timeZone:'Asia/Seoul'},sheets:[{properties:{title:'기록'}},{properties:{title:'일기'}}]})});
     id=r.spreadsheetId;
     await updateRange(id,qt('기록')+'!A1:H1',[REC_H]);
-    await updateRange(id,qt('일기')+'!A1:F1',[DIA_H]);
+    await updateRange(id,qt('일기')+'!A1:G1',[DIA_H]);
     toast('일기장 시트를 새로 만들었어요','ok');
   }
   ls.set('nd_sheet',id); return id;
@@ -258,7 +267,9 @@ async function ensureSheet(){
 const S = {sheet:null, records:[], diaries:[], view:'write', sel:null, from:'days', mode:'list', month:today().slice(0,7), pick:null, checked:new Set(), q:'', ready:false, busy:false, full:false, menu:null, req:'', reqDates:[], editTags:[], showSheet:false};
 async function loadDiary(){
   S.records=toObjs(await getValues(S.sheet,'기록')).filter(r=>r.id && r.삭제!=='Y');
-  S.diaries=toObjs(await getValues(S.sheet,'일기')).filter(d=>d.날짜);
+  const dv=await getValues(S.sheet,'일기');
+  if(dv.length && !dv[0].includes('그림')){await updateRange(S.sheet,qt('일기')+'!G1',[['그림']]);}
+  S.diaries=toObjs(dv).filter(d=>d.날짜);
 }
 async function syncHub(){
   const memos=toObjs(await getValues(IDS.HUB,'메모'));
@@ -294,9 +305,9 @@ async function delRecord(row){
   S.menu=null; await loadDiary(); render(); toast('지웠어요','ok');
 }
 async function saveDiary(date,o,count){
-  const row=[date,o.제목||'',o.본문||'',Array.isArray(o.태그)?o.태그.join(', '):(o.태그||''),kstNow(),String(count??'')];
   const ex=S.diaries.find(d=>d.날짜===date);
-  if(ex) await updateRange(S.sheet,qt('일기')+`!A${ex._row}:F${ex._row}`,[row]);
+  const row=[date,o.제목||'',o.본문||'',Array.isArray(o.태그)?o.태그.join(', '):(o.태그||''),kstNow(),String(count??''),o.그림??ex?.그림??''];
+  if(ex) await updateRange(S.sheet,qt('일기')+`!A${ex._row}:G${ex._row}`,[row]);
   else await appendRows(S.sheet,'일기',[row]);
   await loadDiary();
 }
@@ -422,12 +433,79 @@ async function pasteResult(txt){
   let n=0; for(const o of arr){if(!o||!o.날짜) continue; await saveDiary(o.날짜,o,recsOf(o.날짜).length); n++;}
   S.checked.clear(); S.view='days'; S.sel=null; render(); toast(`${n}일 저장했어요`,'ok');
 }
+/* ChatGPT (Worker 'nagatn-diary-gpt' 경유) */
+async function gpt(path,body){
+  const w=cfg().gpt; if(!w) throw new Error('설정에서 GPT Worker 주소를 넣어 주세요');
+  const r=await fetch(w.replace(/\/+$/,'')+'/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token()},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error('GPT '+r.status+' '+(d.error||''));
+  return d;
+}
+const IMG_PROMPT = body => `A child's colored-pencil picture diary illustration (Korean "그림일기" style), landscape orientation. Split into 2 or 3 panels side by side, each framed with a thin, slightly wobbly hand-drawn border, showing the main scenes of this day in order. Plain white paper background, soft colored pencil and crayon texture, gentle colors, simple cute childlike figures with dot eyes and no realistic faces. Do not draw any text, letters, numbers or speech bubbles.
+
+The diary of the day (Korean):
+${String(body).slice(0,1500)}`;
+async function driveFolder(){
+  let id=ls.get('nd_folder'); if(id) return id;
+  const name='Nagatn 일기장 그림';
+  const q=encodeURIComponent(`name='${name}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const r=await api('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id)');
+  id=r.files&&r.files[0]?.id;
+  if(!id) id=(await api('https://www.googleapis.com/drive/v3/files?fields=id',{method:'POST',body:JSON.stringify({name,mimeType:'application/vnd.google-apps.folder'})})).id;
+  ls.set('nd_folder',id); return id;
+}
+async function uploadImage(date,b64,mime){
+  const folder=await driveFolder(), b='nd'+Date.now();
+  const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+  const meta={name:`${date}.${mime.split('/')[1]||'png'}`,parents:[folder],mimeType:mime};
+  const body=new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${mime}\r\n\r\n`,bytes,`\r\n--${b}--`]);
+  const r=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{Authorization:'Bearer '+token(),'Content-Type':'multipart/related; boundary='+b},body});
+  if(!r.ok) throw new Error('그림 저장 실패 '+r.status);
+  return (await r.json()).id;
+}
+const imgCache={};
+async function loadImg(id){
+  if(imgCache[id]) return imgCache[id];
+  const r=await fetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',{headers:{Authorization:'Bearer '+token()}});
+  if(!r.ok) throw new Error('그림을 불러오지 못했어요');
+  return imgCache[id]=URL.createObjectURL(await r.blob());
+}
+async function drawImage(date){
+  const dia=diaOf(date); if(!dia||!String(dia.본문).trim()) throw new Error('먼저 일기를 정리해 주세요');
+  const d=await gpt('image',{prompt:IMG_PROMPT(dia.본문)});
+  if(!d.b64) throw new Error('그림을 받지 못했어요');
+  const id=await uploadImage(date,d.b64,d.mime||'image/webp');
+  const old=dia.그림;
+  await updateRange(S.sheet,qt('일기')+'!G'+dia._row,[[id]]);
+  if(old){api('https://www.googleapis.com/drive/v3/files/'+old,{method:'PATCH',body:JSON.stringify({trashed:true})}).catch(()=>{});}
+  await loadDiary();
+}
+async function organizeGPT(dates){
+  if(!token()) return login();
+  const withImg=ls.get('nd_gptimg')==='1';
+  cache=new Map(); let ok=0, pic=0;
+  for(const [i,date] of dates.entries()){
+    toast(`ChatGPT 정리 중… ${md(date)} (${i+1}/${dates.length})`,'sync',0);
+    try{
+      const d=await buildDay(date); if(!d) continue;
+      const out=parseJSON((await gpt('text',{system:SYS,user:`날짜: ${date}\n\n${d.text}`,max_tokens:2000})).text||'');
+      await saveDiary(date,out,d.count); ok++;
+    }catch(e){toast(md(date)+' 정리 실패: '+e.message,'err',5000); render(); return;}
+    if(withImg){
+      toast(`그림 그리는 중… ${md(date)} (${i+1}/${dates.length})`,'sync',0);
+      try{await drawImage(date); pic++;}catch(e){toast(md(date)+' 그림 실패: '+e.message,'err',4000);}
+    }
+  }
+  S.checked.clear(); render(); toast(`${ok}일 정리했어요${withImg?` · 그림 ${pic}장`:''}`,'ok');
+}
 const method = () => ls.get('nd_method')||'api';
-function runOrg(m,dates){ return m==='api'?organize(dates):claudeRequest(dates); }
+function runOrg(m,dates){ return m==='api'?organize(dates):m==='gpt'?organizeGPT(dates):claudeRequest(dates); }
 function orgBtns(act,label,anyDia,disabled){
-  const api=m=>`<button class="btn ${m}" data-act="${act}" data-arg="api" ${disabled?'disabled':''}>${anyDia&&label?'API로 다시 정리':'API로 정리'}</button>`;
-  const cl=m=>`<button class="btn ${m}" data-act="${act}" data-arg="claude" ${disabled?'disabled':''}>Claude에서 정리</button>`;
-  return method()==='api'?api('')+cl('o'):cl('')+api('o');
+  const L={api:anyDia&&label?'API로 다시 정리':'API로 정리',claude:'Claude에서 정리',gpt:'ChatGPT로 정리'};
+  const order=[method(),...['api','claude','gpt'].filter(x=>x!==method())];
+  const imgOn=ls.get('nd_gptimg')==='1';
+  return `<div class="btns">${order.map((m,i)=>`<button class="btn ${i?'o':'main'}" data-act="${act}" data-arg="${m}" ${disabled?'disabled':''}>${L[m]}</button>`).join('')}</div>
+  <div class="tog ${imgOn?'on':''}" data-act="imgTog"><span class="sw"></span><span>그림일기도 그리기 <small>· ChatGPT로 정리할 때만</small></span></div>`;
 }
 
 /* ===== 화면 조각 ===== */
@@ -481,7 +559,7 @@ function vDays(){
   <div class="week">${week.map(d=>`<div class="wd">${wday(d)}</div>`).join('')}${week.map(d=>dcell(d)).join('')}</div>
   <h2 class="s">정리할 날 <small>${need.length}일</small></h2>
   ${need.length?need.map(x=>`<div class="row" data-act="check" data-arg="${x.date}"><span class="chk ${S.checked.has(x.date)?'on':''}"></span><div class="grow"><div class="ttl">${md(x.date)} ${wday(x.date)}요일</div><div class="sub">${x.dia?'<span class="badge">새 기록 있음</span>':'일기 없음'}</div></div><span class="cnt">${x.recs.length}건</span></div>`).join('')
-   +`<div class="two">${orgBtns('orgSel','',false,!sel.length)}</div><div class="note">${sel.length?`${sel.length}일 선택됨${anyDia?' · 기존 일기는 재정리됩니다.':''}`:'정리할 날을 골라 주세요.'}</div>`
+   +`${orgBtns('orgSel','',false,!sel.length)}<div class="note">${sel.length?`${sel.length}일 선택됨${anyDia?' · 기존 일기는 재정리됩니다.':''}`:'정리할 날을 골라 주세요.'}</div>`
    :`<div class="empty"><img src="${IC('state-success')}" alt="">모두 정리됐어요</div>`}
   <h2 class="s">정리된 날 <small>${+S.month.slice(5)}월</small></h2>
   ${done.length?done.map(x=>`<div class="row" data-act="open" data-arg="${x.date}"><div class="grow"><div class="ttl">${esc(x.dia.제목||'(제목 없음)')}</div><div class="sub">${md(x.date)} ${wday(x.date)}요일</div></div>${icon('icon-chevron-right','s')}</div>`).join('')
@@ -512,11 +590,13 @@ function vDay(){
   return back+`<main>
   <div class="row" style="border:0;padding:0;min-height:0"><span class="eyebrow grow">${longDate(date)}</span>${dia?(it.dirty?'<span class="badge">새 기록 있음</span>':`<span class="ok">${icon('icon-check','s')}정리됨</span>`):'<span class="badge">미정리</span>'}</div>
   ${dia?`<div class="serif">${esc(dia.제목||'(제목 없음)')}</div>
+   ${dia.그림?`<div class="pic" id="pic">그림 불러오는 중…</div>`:''}
    <div class="dbody">${String(dia.본문).split(/\n\s*\n/).map(p=>`<p>${esc(p).replace(/\n/g,'<br>')}</p>`).join('')}</div>
    <div>${tagsOf(dia).map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</div>
    <div class="meta"><span>${esc(String(dia.정리시각).slice(5,16).replace('-','.').replace('T',' '))} 정리 · 메모 ${esc(dia.기록수||recs.length)}건</span><button class="linkb" data-act="edit">${icon('icon-edit','s')}수정</button></div>
-   <div class="two">${orgBtns('orgDay','again',true,!recs.length)}</div>`
-  :`<div class="empty"><img src="${IC('state-notebook')}" alt="">아직 정리하지 않은 날이에요</div><div class="two">${orgBtns('orgDay','',false,!recs.length)}</div>`}
+   <div style="text-align:right"><button class="linkb" data-act="draw">${icon('icon-plus','s')}${dia.그림?'그림 다시 그리기':'그림일기 그리기'} <small style="color:var(--muted);font-weight:400">· ChatGPT</small></button></div>
+   ${orgBtns('orgDay','again',true,!recs.length)}`
+  :`<div class="empty"><img src="${IC('state-notebook')}" alt="">아직 정리하지 않은 날이에요</div>${orgBtns('orgDay','',false,!recs.length)}`}
   <h2 class="s">메모 원문 <small>${recs.length}건</small></h2>
   ${recs.length?memoList:'<div class="note">메모가 없어요</div>'}
   ${recs.length>3?`<div class="center" style="padding:12px 0"><button class="linkb" data-act="full">${S.full?'접기':'원문 전체 보기'} ${icon(S.full?'icon-chevron-down':'icon-chevron-right','s')}</button></div>`:''}
@@ -574,10 +654,11 @@ function vSettings(){
   const c=cfg(), m=method(), sid=ls.get('nd_sheet');
   const R=(v,l,r)=>`<div class="radio ${m===v?'on':''}" data-act="meth" data-arg="${v}"><span class="r"></span><span class="grow">${l}</span><span class="cnt">${r}</span></div>`;
   return (token()?hdMain():hdBack('로그인 화면','nav'))+`<main><h1 class="t">설정</h1>
-  <h2 class="s">기본 정리 방식</h2>${R('api','API로 정리','선불 크레딧')}${R('claude','Claude에서 정리','구독 사용량')}
+  <h2 class="s">기본 정리 방식</h2>${R('api','API로 정리','선불 크레딧')}${R('claude','Claude에서 정리','구독 사용량')}${R('gpt','ChatGPT로 정리','OpenAI 크레딧')}
   <h2 class="s">연결 설정</h2>
   <label class="f">클라이언트 ID</label><div class="row" style="border:0;padding:0;min-height:0;gap:8px"><input class="grow" id="sClient" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${c.clientId?'저장됨 · 끝 6자리 '+esc(c.clientId.slice(-6))+' (바꿀 때만 입력)':'….apps.googleusercontent.com'}"><button class="btn o sm" data-act="paste" data-arg="sClient">붙여넣기</button></div>
   <label class="f">Worker 주소</label><div class="row" style="border:0;padding:0;min-height:0;gap:8px"><input class="grow" id="sWorker" value="${esc(c.worker)}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://nagatn-hub-api….workers.dev"><button class="btn o sm" data-act="paste" data-arg="sWorker">붙여넣기</button></div>
+  <label class="f">GPT Worker 주소</label><div class="row" style="border:0;padding:0;min-height:0;gap:8px"><input class="grow" id="sGpt" value="${esc(c.gpt||'')}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://nagatn-diary-gpt….workers.dev"><button class="btn o sm" data-act="paste" data-arg="sGpt">붙여넣기</button></div>
   <label class="f">리디렉션 주소</label><div class="ro">${esc(redirectUri())}</div>
   <button class="btn full" style="margin-top:14px" data-act="saveCfg">${''}저장</button>
   <h2 class="s">일기장 시트</h2>
@@ -605,6 +686,8 @@ function render(){
   const V={write:vWrite,days:vDays,day:vDay,edit:vEdit,search:vSearch,claude:vClaude}[S.view]||vWrite;
   w.innerHTML=V()+nav();
   if(S.view==='search'){const q=$('#q'); if(q&&S.q){q.focus(); q.setSelectionRange(q.value.length,q.value.length);}}
+  const pic=$('#pic'), pd=S.view==='day'&&diaOf(S.sel);
+  if(pic&&pd&&pd.그림){loadImg(pd.그림).then(u=>{const p=$('#pic'); if(p) p.innerHTML=`<img src="${u}" alt="그림일기">`;}).catch(e=>{const p=$('#pic'); if(p) p.textContent=e.message;});}
 }
 function go(view,extra={}){Object.assign(S,{view,menu:null},extra); render(); scrollTo(0,0);}
 
@@ -629,6 +712,8 @@ document.addEventListener('click',async e=>{
       case 'check': S.checked.has(arg)?S.checked.delete(arg):S.checked.add(arg); return render();
       case 'orgSel':{const ds=[...S.checked].filter(d=>info(d).dirty).sort(); if(!ds.length) return toast('정리할 날을 골라 주세요'); el.disabled=true; return runOrg(arg,ds);}
       case 'orgDay': el.disabled=true; return runOrg(arg,[S.sel]);
+      case 'imgTog': ls.set('nd_gptimg',ls.get('nd_gptimg')==='1'?'0':'1'); return render();
+      case 'draw':{if(!confirm(diaOf(S.sel)?.그림?'그림을 새로 그릴까요? (OpenAI 이미지 요금이 들어요)':'ChatGPT로 그림일기를 그릴까요? (OpenAI 이미지 요금이 들어요)')) return; el.disabled=true; toast('그림 그리는 중…','sync',0); try{await drawImage(S.sel); render(); toast('그림을 그렸어요','ok');}catch(err){toast(err.message,'err',5000); render();} return;}
       case 'open': return go('day',{sel:arg,full:false,from:S.view==='day'?S.from:S.view});
       case 'back': return go(S.from==='search'?'search':S.from==='write'?'write':'days',{sel:S.from==='days'?null:S.sel});
       case 'toDays': return go('days',{sel:null});
@@ -645,7 +730,7 @@ document.addEventListener('click',async e=>{
       case 'pasteRes':{const v=$('#resText').value; if(v.trim()){el.disabled=true; await pasteResult(v);} return;}
       case 'doneReq': S.checked.clear(); go('days',{sel:null}); return refresh(false);
       case 'meth': ls.set('nd_method',arg); render(); return toast('기본 방식을 바꿨어요','ok');
-      case 'saveCfg':{const ci=$('#sClient').value.trim(); if(ci) ls.set('nd_client',ci); ls.set('nd_worker',$('#sWorker').value.trim()); render(); return toast('저장했어요','ok');}
+      case 'saveCfg':{const ci=$('#sClient').value.trim(); if(ci) ls.set('nd_client',ci); ls.set('nd_worker',$('#sWorker').value.trim()); ls.set('nd_gpt',$('#sGpt').value.trim()); render(); return toast('저장했어요','ok');}
       case 'paste':{try{const t=(await navigator.clipboard.readText()).trim(); if(!t) return toast('클립보드가 비어 있어요','err'); $('#'+arg).value=t; return toast('붙여 넣었어요. 저장을 눌러 주세요','ok');}catch(err){$('#'+arg).focus(); return toast('칸을 길게 눌러 붙여넣기 해 주세요','err',4000);}}
       case 'showSheet': S.showSheet=true; return render();
       case 'setSheet':{const v=$('#sSheet').value.trim(); if(!v) return; ls.set('nd_sheet',v); S.showSheet=false; S.ready=false; go('write'); return refresh(true);}
